@@ -186,7 +186,7 @@ func (s *switcher) applySkillLocks(on bool) {
 		verb = "unlocked"
 	}
 	// The app's third-party profile keeps a copy of the skills of its own.
-	for _, root := range []string{s.app().skillsDir(), thirdPartyApp().skillsDir()} {
+	for _, root := range []string{s.app().skillsDir(), s.third().skillsDir()} {
 		var k int
 		var e error
 		if on {

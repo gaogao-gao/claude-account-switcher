@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -61,15 +62,6 @@ func readClaudePolicy() (set bool, provider string) {
 	return set, provider
 }
 
-// uiLanguage is the user's first display language, like "zh-CN".
-func uiLanguage() string {
-	langs, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
-	if err != nil || len(langs) == 0 {
-		return ""
-	}
-	return langs[0]
-}
-
 // insideStoreApp reports whether this process was started by a Microsoft
 // Store app, for example from a Claude Code terminal. Such processes get the
 // app's redirected AppData, which shows as a probe file landing in a package
@@ -85,36 +77,57 @@ func insideStoreApp() bool {
 	return len(hits) > 0
 }
 
-// startedByClaude reports whether Claude started this process, for example
-// from a Claude Code terminal, by Claude Code's variables or a claude.exe
-// among the ancestors.
-func startedByClaude() bool {
-	if claudeEnvSet() {
-		return true
-	}
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
+// insideClaudeApp reports whether the Claude app is among this process's
+// parents, for example when it was started from a terminal in the app. Claude
+// ends those processes when it quits, which would end the switcher in the
+// middle of a switch. A parent id Windows has reused for a Claude process
+// only costs one needless relaunch.
+func insideClaudeApp() bool {
+	pids, _ := desktopProcesses()
+	if len(pids) == 0 {
 		return false
 	}
+	app := make(map[int]bool, len(pids))
+	for _, pid := range pids {
+		app[int(pid)] = true
+	}
+	parents := parentPIDs()
+	return insideDesktop(os.Getppid(), func(pid int) int { return parents[pid] }, func(pid int) bool { return app[pid] })
+}
+
+// parentPIDs maps every running process to its parent.
+func parentPIDs() map[int]int {
+	parents := map[int]int{}
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return parents
+	}
 	defer windows.CloseHandle(snap)
-	procs := map[uint32]proc{}
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		procs[e.ProcessID] = proc{e.ParentProcessID, windows.UTF16ToString(e.ExeFile[:])}
+		parents[int(e.ProcessID)] = int(e.ParentProcessID)
 	}
-	return claudeAncestor(uint32(os.Getpid()), procs)
+	return parents
 }
 
 // relaunchOutsideDesktop starts the switcher again through Explorer when it
-// runs inside the Store app, so it does not share the app's redirections, or
-// when Claude started it, so quitting Claude does not end it. Explorer's
-// environment carries none of Claude Code's variables.
+// runs inside Claude: under the app, which would end it on the first switch,
+// or with an older Store app's redirected AppData. A marker file stops a
+// relaunch loop should either check ever misjudge.
 func relaunchOutsideDesktop(dataDir string) bool {
-	if !insideStoreApp() && !startedByClaude() {
+	if !insideClaudeApp() && !insideStoreApp() {
 		return false
 	}
-	return relaunchOnce(dataDir, func(exe string) error { return start("explorer.exe", exe) })
+	marker := filepath.Join(dataDir, "relaunched")
+	if info, err := os.Stat(marker); err == nil && time.Since(info.ModTime()) < 30*time.Second {
+		return false
+	}
+	exe, err := os.Executable()
+	if err != nil || os.WriteFile(marker, nil, 0o600) != nil {
+		return false
+	}
+	return start("explorer.exe", exe) == nil
 }
 
 // desktopProcesses returns the running Claude desktop processes and the app's
@@ -198,7 +211,7 @@ func quitDesktop() error {
 		log.Printf("Claude did not close on request, ended it after %s", time.Since(began).Round(100*time.Millisecond))
 		return nil
 	}
-	return errors.New("Claude did not quit")
+	return errors.New(tr("Claude did not quit", "Claude 没有退出"))
 }
 
 var (
@@ -267,7 +280,7 @@ var appIDPattern = regexp.MustCompile(`<Application\s+Id="([^"]+)"`)
 
 // startDesktop launches the app. Store (MSIX) installs cannot be started from
 // their exe, they are started through their app user model ID instead.
-func startDesktop(exe string) error {
+func startDesktop(exe string, _ ...string) error {
 	if aumid := storeAppID(exe); aumid != "" {
 		return start("explorer.exe", `shell:AppsFolder\`+aumid)
 	}
@@ -330,19 +343,12 @@ func shellOpen(target string) { _ = start("explorer.exe", target) }
 // launch starts the switcher at exe on its own.
 func launch(exe string) error { return start(exe) }
 
-// showNotice shows text in a message box and waits until it is closed.
-func showNotice(text string) { messageBox(text, windows.MB_OK|windows.MB_ICONINFORMATION) }
-
-// messageBox shows text in a message box with the switcher's title, waits
-// until it is closed and returns the button clicked, 0 if it could not open.
-func messageBox(text string, flags uint32) int32 {
-	title, _ := windows.UTF16PtrFromString(tr.Title)
-	body, _ := windows.UTF16PtrFromString(text)
-	r, err := windows.MessageBox(0, body, title, flags)
-	if r == 0 {
-		log.Printf("message box: %v", err)
-	}
-	return r
+// askToQuitOld tells the user to quit a switcher from before 0.3.3, which
+// holds the instance port without answering hello.
+func askToQuitOld() {
+	title, _ := windows.UTF16PtrFromString(appName())
+	text, _ := windows.UTF16PtrFromString(tr("An older Claude Account Switcher is still running. Choose Quit in its tray menu, then start this one again.", "旧版 Claude 账号切换器仍在运行。请在它的托盘菜单中选择“Quit”，然后重新启动此版本。"))
+	windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONINFORMATION)
 }
 
 const runKey = `Software\Microsoft\Windows\CurrentVersion\Run`
@@ -408,11 +414,7 @@ func hidden(cmd *exec.Cmd) *exec.Cmd {
 // A helper command that hangs must not hold up a switch with Claude closed.
 const commandTimeout = 15 * time.Second
 
-func run(name string, args ...string) {
-	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
-	defer cancel()
-	_ = hidden(exec.CommandContext(ctx, name, args...)).Run()
-}
+func run(name string, args ...string) { _, _ = output(name, args...) }
 
 func output(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
@@ -430,3 +432,20 @@ func start(name string, args ...string) error {
 	go cmd.Wait()
 	return nil
 }
+
+// systemLanguages lists the user's display languages, preferred first, such
+// as "zh-CN".
+func systemLanguages() []string {
+	langs, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
+	if err != nil {
+		log.Printf("display languages: %v", err)
+	}
+	return langs
+}
+
+func desktopRestartLaunch() (string, []string) { return "", nil }
+
+// sameUser reports whether the peer on the lock may make this switcher
+// quit. The socket lies in the user's own folder, and a loopback port carries
+// no user, so every caller may.
+func sameUser(net.Conn) bool { return true }

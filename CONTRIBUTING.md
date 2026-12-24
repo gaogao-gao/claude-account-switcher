@@ -28,16 +28,18 @@ to it in `*_test.go`.
 | File | What it does |
 | --- | --- |
 | `main.go` | Start-up, flags, log |
-| `tray.go`, `lang.go`, `icon.go` | The tray menu, its English and Chinese texts, the usage ring |
+| `tray.go`, `locale.go`, `icon.go` | The tray menu, its English and Chinese texts, the usage ring |
 | `switcher.go` | Accounts, `state.json`, the switch itself, auto-switch |
-| `profiles.go`, `desktop.go` | Saving and restoring a sign-in, backups; reading Claude's data folder |
+| `profiles.go`, `desktop.go`, `journal.go` | Saving and restoring a sign-in, backups; reading Claude's data folder and its unsaved settings |
 | `crypto_*.go` | Decrypting Claude's token cache (DPAPI, keychain) |
 | `usage.go` | Profile and usage requests to `api.anthropic.com`, polling, backoff |
-| `sessions.go`, `chatstate.go`, `merge3.go` | The chat list and each chat's archive, pin and title state, three-way merges |
-| `tasks.go`, `spaces.go`, `localstorage.go`, `lsdb.go` | Scheduled tasks, projects, sidebar settings in Local Storage |
+| `sessions.go`, `branches.go`, `transcripts.go` | The chat list with archive state and titles, chats that forked, chats at work |
+| `scheduled.go`, `spaces.go`, `localstorage.go`, `lsdb.go`, `merge3.go` | Scheduled tasks, projects, sidebar settings in Local Storage, three-way merges |
 | `thirdparty.go`, `crossprofile.go`, `pins.go` | The third-party entry and syncing chats and pins with it |
 | `skills*.go` | Locking built-in skills |
-| `resume.go`, `resume.html` | The window that continues chats a switch stopped |
+| `dialog.go`, `resume.*`, `threshold.*` | The windows that continue stopped chats and ask for a threshold |
+| `cli*.go`, `titles.go`, `notify*.go`, `awake_*.go` | Claude Code in the terminal, Remote Control names, notifications, keeping the computer awake |
+| `seams.go` | What tests replace, so none touches the real Claude |
 | `instance.go`, `relaunch.go` | One switcher at a time; leaving Claude's process tree |
 | `update.go` | **Check for updates**: this repository's latest release, download, swap, restart |
 | `platform_*.go`, `dialog_*.go`, `webview_*.go`, `lslock_*.go` | Finding, quitting and starting Claude, start at login, OS specifics |

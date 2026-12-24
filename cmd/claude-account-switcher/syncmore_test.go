@@ -12,53 +12,8 @@ import (
 	"time"
 
 	"github.com/syndtr/goleveldb/leveldb"
-	"github.com/syndtr/goleveldb/leveldb/journal"
+	ldbjournal "github.com/syndtr/goleveldb/leveldb/journal"
 )
-
-func taskIDs(t *testing.T, path string) string {
-	t.Helper()
-	var f struct {
-		Tasks []struct {
-			ID string `json:"id"`
-		} `json:"scheduledTasks"`
-	}
-	if err := json.Unmarshal([]byte(read(t, path)), &f); err != nil {
-		t.Fatal(err)
-	}
-	var ids []string
-	for _, x := range f.Tasks {
-		ids = append(ids, x.ID)
-	}
-	return strings.Join(ids, ",")
-}
-
-func TestSyncTasksAddsAndDeletes(t *testing.T) {
-	root, state := t.TempDir(), filepath.Join(t.TempDir(), "tasks.json")
-	a := filepath.Join(root, "a", "oa", "scheduled-tasks.json")
-	b := filepath.Join(root, "b", "ob", "scheduled-tasks.json")
-	write(t, a, `{"scheduledTasks":[{"id":"t1","cron":"x"}],"recordedSkips":{}}`)
-	write(t, b, `{"scheduledTasks":[],"recordedSkips":{"own":1}}`)
-	if _, err := syncTasks(root, "b", "ob", "a/oa", state); err != nil {
-		t.Fatal(err)
-	}
-	if got := taskIDs(t, b); got != "t1" {
-		t.Fatalf("b tasks = %q, want t1", got)
-	}
-	if !strings.Contains(read(t, b), `"own"`) {
-		t.Fatal("b lost its own fields")
-	}
-	// Deleted in b; a follows.
-	write(t, b, `{"scheduledTasks":[],"recordedSkips":{}}`)
-	if _, err := syncTasks(root, "a", "oa", "b/ob", state); err != nil {
-		t.Fatal(err)
-	}
-	if got := taskIDs(t, a); got != "" {
-		t.Fatalf("a tasks = %q, want none", got)
-	}
-	if n, err := syncTasks(root, "b", "ob", "a/oa", state); err != nil || n != 0 {
-		t.Fatalf("idle sync = %d, %v", n, err)
-	}
-}
 
 // putLS writes key as the app does.
 func putLS(t *testing.T, dir string, kv map[string]string) {
@@ -181,7 +136,7 @@ func TestAppendLogRecordAcrossBlocks(t *testing.T) {
 		payload := bytes.Repeat([]byte("x"), 2*logBlock+123)
 		// The prefix stands for earlier records; only the new one is checked.
 		data := appendLogRecord(nil, size, payload)
-		r := journal.NewReader(bytes.NewReader(append(prefixRecords(t, prefix), data...)), nil, true, true)
+		r := ldbjournal.NewReader(bytes.NewReader(append(prefixRecords(t, prefix), data...)), nil, true, true)
 		var got []byte
 		for {
 			rec, err := r.Next()
@@ -237,34 +192,6 @@ func TestSyncSpacesDeletionSurvivesStaleAccount(t *testing.T) {
 	}
 }
 
-func TestSyncTasksIgnoresMissingFile(t *testing.T) {
-	root, state := t.TempDir(), filepath.Join(t.TempDir(), "tasks.json")
-	a := filepath.Join(root, "a", "oa", "scheduled-tasks.json")
-	b := filepath.Join(root, "b", "ob", "scheduled-tasks.json")
-	c := filepath.Join(root, "c", "oc", "scheduled-tasks.json")
-	for _, p := range []string{a, b, c} {
-		write(t, p, `{"scheduledTasks":[{"id":"u"},{"note":"no id"}]}`)
-	}
-	for _, acct := range []string{"a", "b", "c"} {
-		if _, err := syncTasks(root, acct, "o"+acct, "", state); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Remove(c); err != nil {
-		t.Fatal(err)
-	}
-	for _, acct := range []string{"c", "b", "a"} {
-		if _, err := syncTasks(root, acct, "o"+acct, "c/oc", state); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, p := range []string{a, b} {
-		if got := taskIDs(t, p); got != "u," {
-			t.Fatalf("%s tasks = %q; a missing file deleted them", p, got)
-		}
-	}
-}
-
 func TestLSDBRefusesToWriteAfterTornTail(t *testing.T) {
 	dir := t.TempDir()
 	putLS(t, dir, map[string]string{"k": "v"})
@@ -313,44 +240,6 @@ func TestLSDBPutReadsBack(t *testing.T) {
 	raw, _ := gdb.Get(lsKey("k"), nil)
 	if s, _, _ := decodeLS(raw); len(s) != 80001 {
 		t.Fatalf("goleveldb reads %d bytes", len(s))
-	}
-}
-
-func TestSyncTasksIgnoresWipedAccount(t *testing.T) {
-	root, state := t.TempDir(), filepath.Join(t.TempDir(), "tasks.json")
-	a := filepath.Join(root, "a", "oa", "scheduled-tasks.json")
-	b := filepath.Join(root, "b", "ob", "scheduled-tasks.json")
-	for _, p := range []string{a, b} {
-		write(t, p, `{"scheduledTasks":[{"id":"t1"},{"id":"t2"},{"id":"t3"}]}`)
-	}
-	for _, acct := range []string{"a", "b"} {
-		if _, err := syncTasks(root, acct, "o"+acct, "", state); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(t, b, `{"scheduledTasks":[]}`)
-	if _, err := syncTasks(root, "a", "oa", "b/ob", state); err != nil {
-		t.Fatal(err)
-	}
-	if got := taskIDs(t, a); got != "t1,t2,t3" {
-		t.Fatalf("a tasks = %q; b's wiped list deleted them", got)
-	}
-	if _, err := syncTasks(root, "b", "ob", "a/oa", state); err != nil {
-		t.Fatal(err)
-	}
-	if got := taskIDs(t, b); got != "t1,t2,t3" {
-		t.Fatalf("b tasks = %q, want them back", got)
-	}
-	// Deleting most but not all tasks still spreads.
-	write(t, b, `{"scheduledTasks":[{"id":"t1"}]}`)
-	if _, err := syncTasks(root, "a", "oa", "b/ob", state); err != nil {
-		t.Fatal(err)
-	}
-	if got := taskIDs(t, a); got != "t1" {
-		t.Fatalf("a tasks = %q, want t2 and t3 deleted", got)
-	}
-	if backups, _ := filepath.Glob(filepath.Join(filepath.Dir(state), "tasks-backups", "a", "*", "scheduled-tasks.json")); len(backups) == 0 {
-		t.Fatal("a's tasks were rewritten without a backup")
 	}
 }
 
@@ -485,5 +374,40 @@ func checkLSValues(t *testing.T, dir, modes, acks string) {
 	}
 	if err := json.Unmarshal([]byte(getLS(t, dir, acks)), &a); err != nil || a.Value == nil {
 		t.Fatalf("%s = %q, want a wrapper with a list value (%v)", acks, getLS(t, dir, acks), err)
+	}
+}
+
+// An account new to the switcher brings settings of its own along: they join
+// the agreed ones, whether those are empty or not.
+func TestSyncLocalStorageKeepsANewAccountsSettings(t *testing.T) {
+	for agreed, want := range map[string]string{
+		"":                       `{"D:/x":"bypassPermissions"}`,
+		`{"D:/y":"acceptEdits"}`: `{"D:/x":"bypassPermissions","D:/y":"acceptEdits"}`,
+		`{"D:/x":"plan"}`:        `{"D:/x":"plan"}`,
+	} {
+		dir, tmp := t.TempDir(), t.TempDir()
+		state, backups := filepath.Join(tmp, "ls.json"), filepath.Join(tmp, "backups")
+		modes := "LSS-persisted.epitaxy-folder-permission-mode-v2."
+		kv := map[string]string{modes + "new": `{"value":{"D:/x":"bypassPermissions"},"tabId":"","timestamp":1}`}
+		if agreed != "" {
+			kv[modes+"a"] = `{"value":` + agreed + `,"tabId":"","timestamp":1}`
+		}
+		putLS(t, dir, kv)
+		w := readThreeWay(state)
+		w.Agreed["folderPermissionMode"] = agreed
+		w.saw("a/o", "folderPermissionMode", agreed)
+		if err := w.write(state); err != nil {
+			t.Fatal(err)
+		}
+		for _, target := range []string{"new/o", "a/o", "new/o"} {
+			if _, err := syncLocalStorage(dir, []string{target, "a/o", "new/o"}, target, "a/o", state, backups); err != nil {
+				t.Fatal(err)
+			}
+			account, _, _ := strings.Cut(target, "/")
+			var got struct{ Value json.RawMessage }
+			if err := json.Unmarshal([]byte(getLS(t, dir, modes+account)), &got); err != nil || compactJSON(got.Value) != want {
+				t.Fatalf("agreed %q: %s has %s (%v), want %s", agreed, account, got.Value, err, want)
+			}
+		}
 	}
 }

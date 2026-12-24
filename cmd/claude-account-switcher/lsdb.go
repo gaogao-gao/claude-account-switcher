@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/syndtr/goleveldb/leveldb"
-	"github.com/syndtr/goleveldb/leveldb/journal"
+	ldbjournal "github.com/syndtr/goleveldb/leveldb/journal"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
@@ -345,7 +345,7 @@ func readManifest(dir string) (manifest, error) {
 		return m, err
 	}
 	defer f.Close()
-	r := journal.NewReader(f, nil, false, true)
+	r := ldbjournal.NewReader(f, nil, false, true)
 	for {
 		rec, err := r.Next()
 		if err != nil {

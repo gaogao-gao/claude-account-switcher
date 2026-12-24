@@ -1,22 +1,16 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
-	"strings"
 	"time"
 )
 
-// The dialog that asks which stopped chats go on is a web page in its own
-// process: on macOS the tray already owns the main thread a web view needs,
-// and a crash in the dialog cannot take the tray with it.
+// The dialog that asks which stopped chats go on.
 
 //go:embed resume.html
 var resumePage string
@@ -29,6 +23,7 @@ type resumeRequest struct {
 	Account string       `json:"account"`
 	Wait    int          `json:"wait"`
 	Chats   []resumeChat `json:"chats"`
+	Lang    string       `json:"lang"`
 }
 
 type resumeChat struct {
@@ -40,20 +35,25 @@ type resumeChat struct {
 // answer per chat. After wait without an answer all of them go on. Without
 // a web view the platform's plain dialog asks instead.
 func chooseResume(account string, chats []cutChat, wait time.Duration) []bool {
-	req := resumeRequest{Account: account, Wait: int(wait / time.Second)}
+	req := resumeRequest{Account: account, Wait: int(wait / time.Second), Lang: language}
 	titles := make([]string, len(chats))
 	for i, c := range chats {
 		req.Chats = append(req.Chats, resumeChat{Title: c.title, Folder: c.folder})
 		titles[i] = c.title
 	}
-	keep, err := askInDialogProcess(req, wait)
+	// The page counts down by itself, and gives a paused choice four minutes.
+	out, err := askInDialogProcess(resumeFlag, req, wait+5*time.Minute)
 	if err == nil {
-		return keep
+		var keep []bool
+		if json.Unmarshal(out, &keep) == nil && len(keep) == len(req.Chats) {
+			return keep
+		}
+		err = fmt.Errorf("unexpected answer %q", out)
 	}
 	if errors.Is(err, errNoAnswer) {
 		// The dialog hung; a second one would keep Claude closed even longer.
 		log.Printf("resume dialog: %v, all chats go on", err)
-		keep = make([]bool, len(chats))
+		keep := make([]bool, len(chats))
 		for i := range keep {
 			keep[i] = true
 		}
@@ -61,35 +61,6 @@ func chooseResume(account string, chats []cutChat, wait time.Duration) []bool {
 	}
 	log.Printf("resume dialog: %v, using the plain one", err)
 	return nativeResume(titles, wait)
-}
-
-var errNoAnswer = errors.New("no answer")
-
-func askInDialogProcess(req resumeRequest, wait time.Duration) ([]bool, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	in, _ := json.Marshal(req)
-	// The page counts down by itself, and gives a paused choice four minutes;
-	// this only catches a dialog that hangs.
-	ctx, cancel := context.WithTimeout(context.Background(), wait+5*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, resumeFlag)
-	cmd.Stdin = bytes.NewReader(in)
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, errNoAnswer
-		}
-		return nil, fmt.Errorf("%v %s", err, strings.TrimSpace(stderr.String()))
-	}
-	var keep []bool
-	if err := json.Unmarshal(out.Bytes(), &keep); err != nil || len(keep) != len(req.Chats) {
-		return nil, fmt.Errorf("unexpected answer %q", out.String())
-	}
-	return keep, nil
 }
 
 // runResumeDialog is the dialog process. Closing the window counts as
@@ -100,15 +71,20 @@ func runResumeDialog() int {
 		fmt.Fprintln(os.Stderr, "bad request:", err)
 		return 2
 	}
-	page, err := resumeHTML(req)
+	useLanguage(req.Lang)
+	page, err := fillPage(resumePage, req)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	keep, err := showWebDialog(page, len(req.Chats))
+	answer, err := showWebDialog(dialogWindow{Title: tr("Continue chats?", "继续聊天？"), Width: 460, Height: 232 + min(len(req.Chats), 5)*64}, page)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	var keep []bool
+	if answer != nil {
+		_ = json.Unmarshal(answer, &keep)
 	}
 	if keep == nil {
 		keep = make([]bool, len(req.Chats))
@@ -116,24 +92,4 @@ func runResumeDialog() int {
 	out, _ := json.Marshal(keep)
 	os.Stdout.Write(out)
 	return 0
-}
-
-// resumeHTML puts the request into the page in place of its sample data.
-// json.Marshal escapes <, > and &, so titles cannot end the script.
-func resumeHTML(req resumeRequest) (string, error) {
-	const slot = "/*DATA*/"
-	start := strings.Index(resumePage, slot)
-	if start < 0 {
-		return "", errors.New("resume page has no data slot")
-	}
-	// The sample data has no semicolon of its own.
-	end := strings.Index(resumePage[start:], ";")
-	if end < 0 {
-		return "", errors.New("resume page data slot is not closed")
-	}
-	data, err := json.Marshal(req)
-	if err != nil {
-		return "", err
-	}
-	return resumePage[:start] + string(data) + resumePage[start+end:], nil
 }

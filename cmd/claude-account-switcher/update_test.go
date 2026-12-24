@@ -46,7 +46,7 @@ func TestUpdateNow(t *testing.T) {
 
 	s := &switcher{dir: t.TempDir(), onChange: func() {}}
 	s.updateNow(context.Background())
-	if want := fmt.Sprintf(tr.UpToDate, version); calls != 1 || s.snapshot().Status != want {
+	if want := fmt.Sprintf("Up to date (%s)", version); calls != 1 || s.snapshot().Status != want {
 		t.Fatalf("%d checks, status %q, want %q", calls, s.snapshot().Status, want)
 	}
 
@@ -56,7 +56,7 @@ func TestUpdateNow(t *testing.T) {
 			t.Fatalf("tag %s read as release %s", tag, v)
 		}
 	}
-	tag = "v0.3.6-ext.99"
+	tag = "v" + strings.Split(version, forkMark)[0] + "-ext.99"
 	if v, err := latestRelease(context.Background()); err != nil || !newerBuild(v, version) {
 		t.Fatalf("latest release = %q, %v, want a newer build", v, err)
 	}

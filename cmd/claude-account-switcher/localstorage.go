@@ -17,9 +17,9 @@ import (
 // Some sidebar settings live in the app's Local Storage, a LevelDB that all
 // accounts share, under keys or entries per account: how the Claude Code
 // sections are ordered and collapsed, custom groups, and the permission mode
-// picked per folder. syncLocalStorage carries them over like mergeChatState
-// does the chat settings. It runs while the app is closed, and writes, after
-// a backup, only when the target lacks a change; see lsDB for how.
+// picked per folder. syncLocalStorage carries them over with threeWay. It runs
+// while the app is closed, and writes, after a backup, only when the target
+// lacks a change; see lsDB for how.
 
 const lsOrigin = "https://claude.ai"
 
@@ -48,6 +48,23 @@ var lsSettings = []lsSetting{
 	{"codeSections", "LSS-persisted.dframe-code-sections", []string{"value", "{scope}"}, firstOf, ""},
 	{"folderPermissionMode", "LSS-persisted.epitaxy-folder-permission-mode-v2.{account}", []string{"value"}, unionObjects, "{}"},
 	{"permissionModeAcks", "LSS-persisted.epitaxy-perm-mode-acks-v2.{account}", []string{"value"}, unionLists, "[]"},
+}
+
+// welcome merges what an account the switcher has no record of brings along
+// into the value agreed so far. resolve only follows changes, so it would
+// take such an account's settings for an old copy and clear them.
+func (s lsSetting) welcome(w *threeWay, vals map[string]string, target string) {
+	agreed, known := w.Agreed[s.name]
+	if !known {
+		return
+	}
+	const before = "" // no account's key, so the agreed value wins a clash
+	for _, scope := range sortedKeys(vals) {
+		if _, seen := w.Seen[scope][s.name]; !seen && vals[scope] != "" {
+			agreed = s.first(map[string]string{before: agreed, scope: vals[scope]}, before, target)
+		}
+	}
+	w.Agreed[s.name] = agreed
 }
 
 func (s lsSetting) keyFor(scope string) string {
@@ -106,6 +123,7 @@ func syncLocalStorage(dir string, scopes []string, target, prefer, statePath, ba
 				}
 			}
 		}
+		s.welcome(w, vals, target)
 		truth := w.resolve(s.name, vals, []string{prefer}, func() string { return s.first(vals, prefer, target) })
 		// A wrapper that has no value at all, as an earlier build left it, is
 		// mended even when everyone agrees there is nothing.

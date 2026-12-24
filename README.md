@@ -17,12 +17,12 @@ API endpoint as one more entry next to them. Sign-ins stay on your machine.
 一个 Claude 桌面应用的托盘工具：在本机一键切换多个 Claude 账号，在这些账号之间同步对话及其设置，并把第三方 API 端点作为与账号并列的一项加入菜单。登录凭据只保存在本机。
 
 This is a fork of [SnlperStripes/claude-account-switcher](https://github.com/SnlperStripes/claude-account-switcher)
-v0.3.6, version `0.3.6-ext.x`. It is not the official build and is not affiliated with or endorsed
+v0.7.3, version `0.7.3-ext.x`. It is not the official build and is not affiliated with or endorsed
 by Anthropic or the upstream author. Apache License 2.0; see [LICENSE](LICENSE), [NOTICE](NOTICE)
 and [CHANGES.md](CHANGES.md) for what changed.
 
 本项目是 [SnlperStripes/claude-account-switcher](https://github.com/SnlperStripes/claude-account-switcher)
-v0.3.6 的分支，版本号为 `0.3.6-ext.x`。它不是官方版本，与 Anthropic 及上游作者均无关联，也未获其认可。采用 Apache License 2.0；参见 [LICENSE](LICENSE)、[NOTICE](NOTICE)，改动见 [CHANGES.md](CHANGES.md)。
+v0.7.3 的分支，版本号为 `0.7.3-ext.x`。它不是官方版本，与 Anthropic 及上游作者均无关联，也未获其认可。采用 Apache License 2.0；参见 [LICENSE](LICENSE)、[NOTICE](NOTICE)，改动见 [CHANGES.md](CHANGES.md)。
 
 ---
 
@@ -36,13 +36,15 @@ v0.3.6 的分支，版本号为 `0.3.6-ext.x`。它不是官方版本，与 Anth
 - **Usage of every account.** 5-hour and weekly usage of every saved account, with reset times.
   The tray icon is a ring that fills with the active account's 5-hour usage.
 - **Auto-switch** (off by default). Moves Claude to the account with the most room left once the
-  active one reaches 90–98%. A second option first uses up weekly limits that are about to reset
-  mostly unused.
+  active one reaches 90–98% or a percentage of your own, optionally counting one model's weekly
+  limit too. Another option first uses up weekly limits that are about to reset mostly unused.
+- **Notifications** when an account is nearly full or has room again, and when Auto-switch moved
+  Claude.
 - **Chats come along.** The Claude Code chat list of every account is synced into the one you
-  switch to, along with each chat's archive, pin and title state, scheduled tasks, sidebar
-  sections and groups, per-folder permission modes and projects. Three-way merges decide which
-  change wins; deletions spread to every account, with deleted chats kept in a trash folder. A chat
-  that went on separately in two accounts keeps both versions, one titled as a branch.
+  switch to, along with each chat's archive state and title, scheduled tasks, sidebar
+  sections and groups, per-folder permission modes and projects. The latest change wins;
+  deletions spread to every account, with deleted chats kept in a folder of their own. Each account
+  keeps its own connectors and Remote Control sessions. A chat that went on separately in two accounts keeps both versions, one titled as a branch.
 - **Stopped chats go on.** Chats that were in the middle of a reply when Claude had to quit are
   listed in a small window; the checked ones continue on the new account.
 - **Third-party API endpoint as a peer entry.** When CC Switch or a Claude policy gives Claude a
@@ -57,6 +59,7 @@ v0.3.6 的分支，版本号为 `0.3.6-ext.x`。它不是官方版本，与 Anth
   off unlocks them.
 - **Safer switching.** Claude's files are backed up before each switch, an interrupted switch is
   rolled back on the next start, and renewed tokens are saved to the account right away.
+- **Claude Code in the terminal** can switch along (off by default, Windows).
 - **English and Chinese menu**, following the system display language.
 - **macOS build** as a universal menu bar app (see [macOS](#macos--macos)).
 
@@ -64,13 +67,15 @@ v0.3.6 的分支，版本号为 `0.3.6-ext.x`。它不是官方版本，与 Anth
 
 - **多账号一键切换。** 切走某个账号时保存它的登录，切回时恢复，所以每个账号只需输入一次邮箱验证码。在托盘菜单中选择账号后，会关闭 Claude、换上该账号的登录并重新启动 Claude，大约十秒完成。
 - **所有账号的用量。** 显示每个已保存账号的 5 小时和每周用量及重置时间。托盘图标是一个圆环，按当前账号的 5 小时用量填充。
-- **自动切换**（默认关闭）。当前账号用量达到 90–98% 时，把 Claude 切到余量最多的账号。另一个选项会优先用完即将重置、且大部分未用的每周额度。
-- **对话随账号同步。** 各账号的 Claude Code 对话列表会同步到你切换到的账号，同时同步每个对话的归档、置顶和标题状态，以及定时任务、侧边栏分区与分组、按文件夹的权限模式和项目。通过三方合并决定以哪一边的修改为准；删除会同步到所有账号，被删除的对话保留在回收站文件夹中。在两个账号中各自继续过的对话会保留两个版本，其中一个标为分支。
+- **自动切换**（默认关闭）。当前账号用量达到 90–98% 或自定义的百分比时，把 Claude 切到余量最多的账号，也可以把单个模型的周额度算进去。另一个选项会优先用完即将重置、且大部分未用的每周额度。
+- **通知。** 账号额度快用完或恢复时，以及自动切换后发出通知。
+- **对话随账号同步。** 各账号的 Claude Code 对话列表会同步到你切换到的账号，同时同步每个对话的归档状态和标题，以及定时任务、侧边栏分区与分组、按文件夹的权限模式和项目。以最近一次修改为准；删除会同步到所有账号，被删除的对话另存在单独的文件夹中。各账号保留自己的连接器和 Remote Control 会话。在两个账号中各自继续过的对话会保留两个版本，其中一个标为分支。
 - **被中断的对话可继续。** Claude 退出时正在回复的对话会列在一个小窗口中，勾选的对话会在新账号上继续。
 - **第三方 API 端点作为并列的一项。** 当 CC Switch 或 Claude 策略为 Claude 设置了第三方 `inferenceProvider` 时，菜单会在账号之后显示“第三方（名称）”。点击它会让 Claude 在该供应商上重启；点击某个账号则切回。开启 **设置 ▸ 与第三方同步对话**（默认开启）时，对话和置顶在各账号与第三方配置之间双向同步，只写入 Claude 当前没有运行的一侧。
 - **临时对话留在原处。** 未选择项目文件夹就开始的对话属于开始它的那个配置，不会复制到另一边。
 - **内置技能锁定**（默认开启）。在所有账号和第三方中清空并锁定几个你可能用不到的内置技能，原文件备份一次。关闭该设置即解锁。
 - **更安全的切换。** 每次切换前备份 Claude 的文件；切换中途中断时，下次启动会回滚；应用续期的令牌会立即保存到对应账号。
+- **终端中的 Claude Code** 可以跟着一起切换（默认关闭，仅 Windows）。
 - **中英文菜单**，跟随系统显示语言。
 - **macOS 版本**，为通用二进制的菜单栏应用（见 [macOS](#macos--macos)）。
 
@@ -141,10 +146,10 @@ From then on, click an account to switch.
 
 Both options in the **Auto-switch** submenu are off until you turn them on.
 
-- **At 90%** to **At 98%**: once the active account reaches that (5-hour or weekly), Claude moves to
+- **At 90%** to **At 98%**, or **Custom…**: once the active account reaches that (5-hour or weekly), Claude moves to
   the account with the most room left. It acts only when another account is at least 10 points
   below the threshold, the numbers are fresh, the last switch was over 10 minutes ago and Claude is
-  running.
+  running. After a try that failed it waits 10 minutes.
 - **Use up expiring weekly limits first**: moves to an account whose weekly limit resets within 24
   hours with half or more unused, unless you switched by hand in the last 5 hours or a Claude Code
   chat was active in the last 15 minutes.
@@ -157,7 +162,7 @@ how you use your accounts is your call.
 
 **自动切换** 子菜单中的两个选项在你开启之前都是关闭的。
 
-- **用量达到 90%** 至 **98% 时**：当前账号（5 小时或每周用量）达到该值时，把 Claude 切到余量最多的账号。仅当另一个账号比阈值至少低 10 个百分点、数据是最新的、距上次切换超过 10 分钟且 Claude 正在运行时才会执行。
+- **用量达到 90%** 至 **98% 时**，或 **自定义…**：当前账号（5 小时或每周用量）达到该值时，把 Claude 切到余量最多的账号。仅当另一个账号比阈值至少低 10 个百分点、数据是最新的、距上次切换超过 10 分钟且 Claude 正在运行时才会执行。切换失败后会等 10 分钟再试。
 - **优先用完即将重置的每周额度**：切到每周额度将在 24 小时内重置、且还剩一半以上的账号；如果你在过去 5 小时内手动切换过，或过去 15 分钟内有 Claude Code 对话在活动，则不执行。
 
 切换会重启 Claude。Anthropic 的条款并不禁止拥有多个账号，但禁止“绕过我们的任何系统或保护措施”；自动切换是否适合你的使用方式，由你自行判断。
@@ -194,7 +199,7 @@ config CC Switch applied (*API* without a name). It is checked while Claude runs
 Claude has to quit for a switch, so a Claude Code chat that is writing a reply or running a tool
 stops. Before Claude starts again, a window lists those chats, all checked. **Continue** lets
 Claude carry on with the checked ones; **Don't continue**, Escape or closing the window leaves them
-where they stopped. With no answer, all of them go on after 30 seconds.
+where they stopped. With no answer, all of them go on after 15 seconds.
 
 <img src="assets/resume-dialog.png" width="462" alt="The window that asks which stopped chats continue">
 
@@ -204,7 +209,7 @@ WebView2, with a plain dialog as fallback; on macOS it uses WebKit.
 
 **中文**
 
-切换需要退出 Claude，所以正在回复或运行工具的 Claude Code 对话会停下。Claude 重新启动前，会弹出一个窗口列出这些对话，默认全部勾选。点击 **继续** 让 Claude 继续勾选的对话；点击 **不继续**、按 Esc 或关闭窗口则让它们停在原处。30 秒内无人操作时全部继续。
+切换需要退出 Claude，所以正在回复或运行工具的 Claude Code 对话会停下。Claude 重新启动前，会弹出一个窗口列出这些对话，默认全部勾选。点击 **继续** 让 Claude 继续勾选的对话；点击 **不继续**、按 Esc 或关闭窗口则让它们停在原处。15 秒内无人操作时全部继续。
 
 切换器会在目标账号中为保持勾选的对话写入 Claude 自己的退出标记（`interruptedByQuitAt`），由 Claude 自行继续。Windows 上该窗口使用 WebView2，不可用时改用普通对话框；macOS 上使用 WebKit。
 
@@ -216,8 +221,9 @@ WebView2, with a plain dialog as fallback; on macOS it uses WebKit.
   [issues](https://github.com/gaogao-gao/claude-account-switcher/issues/new?template=macos_report.yml).
 - The first start asks once for access to "Claude Safe Storage" in the keychain, the key Claude uses
   to encrypt its sign-in.
-- Claude is quit with SIGTERM, so no Automation permission is needed. Start at login uses a
-  LaunchAgent labelled `io.github.gaogao-gao.claude-account-switcher`.
+- Claude is asked to quit the way its menu does it, so macOS asks once for the Automation permission.
+  It is never forced: if it has not quit within a minute, the switch is called off. Start at login
+  uses a LaunchAgent labelled `io.github.gaogao-gao.claude-account-switcher`.
 - The third-party profile folder on macOS is assumed to be `Claude-3p` next to Claude's data folder,
   as on Windows; this is unverified.
 
@@ -225,7 +231,7 @@ WebView2, with a plain dialog as fallback; on macOS it uses WebKit.
 
 - macOS 版本通过了 CI，但尚未在真实的 Mac 上测试。欢迎通过 [issues](https://github.com/gaogao-gao/claude-account-switcher/issues/new?template=macos_report.yml) 反馈。
 - 首次启动时会请求一次读取钥匙串中“Claude Safe Storage”的权限，这是 Claude 加密登录信息所用的密钥。
-- 用 SIGTERM 退出 Claude，因此不需要“自动化”权限。开机启动使用标签为 `io.github.gaogao-gao.claude-account-switcher` 的 LaunchAgent。
+- 像点菜单里的“退出”一样请 Claude 退出，因此 macOS 会请求一次“自动化”权限。不会强制结束：一分钟内没有退出就取消切换。开机启动使用标签为 `io.github.gaogao-gao.claude-account-switcher` 的 LaunchAgent。
 - macOS 上的第三方配置目录假定与 Windows 相同，为 Claude 数据文件夹旁的 `Claude-3p`，尚未验证。
 
 ## Data and privacy / 数据与隐私
@@ -234,10 +240,10 @@ WebView2, with a plain dialog as fallback; on macOS it uses WebKit.
 
 | | |
 | --- | --- |
-| Data folder | `~/.claude-account-switcher` (`%USERPROFILE%\.claude-account-switcher` on Windows), **Open data folder** in the menu: saved sign-ins, `state.json`, backups, `deleted-chats/`, `skill-backups/`, sync records and the log |
+| Data folder | `~/.claude-account-switcher` (`%USERPROFILE%\.claude-account-switcher` on Windows), **Open data folder** in the menu: saved sign-ins, `state.json`, backups, `removed-chats/`, `skill-backups/`, sync records and the log |
 | Tokens | Stored exactly as Claude encrypted them; never written in plain text, never sent anywhere but `api.anthropic.com` |
-| Network | `api.anthropic.com` for profiles and usage; GitHub only when you click **Check for updates**. No telemetry |
-| Claude's files | `config.json` sign-in entries and the cookie file are saved and restored; chat entries, `spaces.json`, scheduled tasks, Local Storage sidebar settings and pinned chats are merged. Each is backed up before it is rewritten. Local Storage is only written while Claude has it closed |
+| Network | `api.anthropic.com` for profiles and usage, and for the names of Remote Control sessions if you turn that on; GitHub only when you click **Check for updates**. No telemetry |
+| Claude's files | `config.json` sign-in entries and the cookie file are saved and restored; chat entries, `spaces.json`, scheduled tasks, Local Storage sidebar settings and pinned chats are merged. All but chat entries and pins are backed up before they are changed. Local Storage is only written while Claude has it closed |
 | Remove an account | Quit the switcher, delete its folder under `accounts/` and its entry in `state.json` |
 | Uninstall | Turn off **Start at login**, quit, delete the program and the data folder |
 
@@ -247,10 +253,10 @@ WebView2, with a plain dialog as fallback; on macOS it uses WebKit.
 
 | | |
 | --- | --- |
-| 数据文件夹 | `~/.claude-account-switcher`（Windows 上为 `%USERPROFILE%\.claude-account-switcher`），菜单中的 **打开数据文件夹**：保存的登录、`state.json`、备份、`deleted-chats/`、`skill-backups/`、同步记录和日志 |
+| 数据文件夹 | `~/.claude-account-switcher`（Windows 上为 `%USERPROFILE%\.claude-account-switcher`），菜单中的 **打开数据文件夹**：保存的登录、`state.json`、备份、`removed-chats/`、`skill-backups/`、同步记录和日志 |
 | 令牌 | 按 Claude 加密后的原样保存；从不以明文写入，除 `api.anthropic.com` 外不发送到任何地方 |
-| 网络 | 访问 `api.anthropic.com` 获取账号信息和用量；只有点击 **检查更新** 时才访问 GitHub。没有遥测 |
-| Claude 的文件 | 保存并恢复 `config.json` 中的登录条目和 Cookie 文件；合并对话条目、`spaces.json`、定时任务、Local Storage 中的侧边栏设置和置顶对话。每项改写前都会备份。Local Storage 只在 Claude 未打开它时写入 |
+| 网络 | 访问 `api.anthropic.com` 获取账号信息和用量，开启相应设置后还会用它给 Remote Control 会话命名；只有点击 **检查更新** 时才访问 GitHub。没有遥测 |
+| Claude 的文件 | 保存并恢复 `config.json` 中的登录条目和 Cookie 文件；合并对话条目、`spaces.json`、定时任务、Local Storage 中的侧边栏设置和置顶对话。除对话条目和置顶外，改写前都会备份。Local Storage 只在 Claude 未打开它时写入 |
 | 删除账号 | 退出切换器，删除 `accounts/` 下对应的文件夹以及 `state.json` 中的条目 |
 | 卸载 | 关闭 **开机时启动**，退出，删除程序和数据文件夹 |
 
@@ -286,17 +292,18 @@ standard library: `fyne.io/systray`, `jchv/go-webview2` (Windows), `webview/webv
   An app update can change that. When files do not look as expected, the switcher stops, restores
   its backup and shows the error in the menu.
 - It switches the Claude desktop app, including its Claude Code chats. The `claude` command in a
-  terminal keeps its own sign-in and is not touched.
+  terminal keeps its own sign-in unless you turn on **Settings ▸ Switch Claude Code in the terminal
+  too**.
 - Syncing writes into Claude's data while Claude is closed or into the profile it is not running
   on. Keep the backups until you are sure everything looks right.
-- This fork and the upstream switcher use the same single-instance port; run only one of them.
+- This fork and the upstream switcher use the same single-instance lock; run only one of them.
 
 **中文**
 
 - 本工具依赖 Claude 桌面应用当前的文件存储方式，而非公开接口，应用更新可能改变这些方式。文件与预期不符时，切换器会停止、恢复备份并在菜单中显示错误。
-- 它切换的是 Claude 桌面应用（包括其中的 Claude Code 对话）。终端中的 `claude` 命令有自己的登录，不受影响。
+- 它切换的是 Claude 桌面应用（包括其中的 Claude Code 对话）。终端中的 `claude` 命令有自己的登录，除非开启 **设置 ▸ 终端中的 Claude Code 也一起切换**，否则不受影响。
 - 同步只在 Claude 关闭时写入它的数据，或只写入 Claude 当前未运行的那个配置。在确认一切正常之前，请保留备份。
-- 本分支与上游切换器使用同一个单实例端口，请只运行其中一个。
+- 本分支与上游切换器使用同一个单实例锁，请只运行其中一个。
 
 ## Contributing / 参与
 

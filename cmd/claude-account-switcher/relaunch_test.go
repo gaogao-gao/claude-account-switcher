@@ -2,33 +2,22 @@ package main
 
 import "testing"
 
-func TestClaudeAncestor(t *testing.T) {
-	procs := parsePS(`    1     0 /sbin/launchd
-  512     1 /Applications/Claude.app/Contents/MacOS/Claude
-  530   512 /Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)
-  531   530 /bin/zsh
-  532   531 ./claude-account-switcher
-  600     1 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal
-  601   600 -zsh
-  602   601 ./claude-account-switcher
-`)
-	if p := procs[530]; p.parent != 512 || p.name != "/Applications/Claude.app/Contents/Frameworks/Claude Helper (Renderer).app/Contents/MacOS/Claude Helper (Renderer)" {
-		t.Fatalf("parsed %+v", p)
+func TestInsideDesktop(t *testing.T) {
+	// 40 (shell) -> 30 (Claude helper) -> 20 (Claude) -> 1
+	parents := map[int]int{40: 30, 30: 20, 20: 1, 50: 1}
+	parent := func(pid int) int { return parents[pid] }
+	isDesktop := func(pid int) bool { return pid == 20 || pid == 30 }
+	if !insideDesktop(40, parent, isDesktop) {
+		t.Error("a shell under the Claude app should count as inside")
 	}
-	if !claudeAncestor(532, procs) {
-		t.Fatal("missed Claude above a terminal in the app")
+	if insideDesktop(50, parent, isDesktop) {
+		t.Error("a process under init is not inside the Claude app")
 	}
-	if claudeAncestor(602, procs) {
-		t.Fatal("took a Terminal start for Claude's")
+	if insideDesktop(70, parent, isDesktop) {
+		t.Error("a process whose parent is gone is not inside the Claude app")
 	}
-	win := map[uint32]proc{
-		10: {1, "explorer.exe"}, 1: {0, "claude.exe"}, 11: {10, "switcher.exe"},
-		20: {21, "Claude.exe"}, 21: {0, "x"}, 22: {20, "cmd.exe"}, 23: {22, "switcher.exe"},
-	}
-	if claudeAncestor(11, win) {
-		t.Fatal("looked past explorer.exe")
-	}
-	if !claudeAncestor(23, win) {
-		t.Fatal("missed claude.exe")
+	loop := func(pid int) int { return pid } // a chain that never ends
+	if insideDesktop(60, loop, func(int) bool { return false }) {
+		t.Error("a looping chain must end as not inside")
 	}
 }

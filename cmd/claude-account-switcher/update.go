@@ -26,7 +26,7 @@ const repoURL = "https://github.com/gaogao-gao/claude-account-switcher"
 var latestAPI = "https://api.github.com/repos/gaogao-gao/claude-account-switcher/releases/latest"
 
 // latestRelease asks GitHub for the version of the latest release, like
-// "0.3.6-ext.2".
+// "0.7.3-ext.1".
 // Nothing about the user or their accounts goes along.
 func latestRelease(ctx context.Context) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestAPI, nil)
@@ -95,13 +95,13 @@ func (s *switcher) updateNow(ctx context.Context) {
 		return
 	}
 	defer updating.Store(false)
-	s.setStatus(tr.CheckingUpdate)
+	s.setStatus(tr("Checking for updates…", "正在检查更新…"))
 	v, err := latestRelease(ctx)
 	switch {
 	case err != nil:
-		s.setStatus(tr.UpdateFailed + err.Error())
+		s.setStatus(tr("Update failed: ", "更新失败：") + err.Error())
 	case !newerBuild(v, version):
-		s.flashStatus(fmt.Sprintf(tr.UpToDate, version))
+		s.flashStatus(fmt.Sprintf(tr("Up to date (%s)", "已是最新版本（%s）"), version))
 	case releaseAsset() == "":
 		s.setStatus("")
 		shellOpen(releasesURL + "/latest")
@@ -146,7 +146,7 @@ func releaseAsset() string {
 // downloads itself carries no mark of the web, so SmartScreen and Gatekeeper
 // stay quiet. When that does not work, the download page opens instead.
 func (s *switcher) installUpdate(ctx context.Context, v string) {
-	s.setStatus(fmt.Sprintf(tr.Downloading, v))
+	s.setStatus(fmt.Sprintf(tr("Downloading version %s…", "正在下载版本 %s…"), v))
 	err := func() error {
 		exe, err := os.Executable()
 		if err != nil {
@@ -169,11 +169,11 @@ func (s *switcher) installUpdate(ctx context.Context, v string) {
 		return nil
 	}()
 	if err != nil {
-		s.setStatus(tr.UpdateFailed + err.Error())
+		s.setStatus(tr("Update failed: ", "更新失败：") + err.Error())
 		shellOpen(releasesURL + "/latest")
 		return
 	}
-	s.setStatus(fmt.Sprintf(tr.StartingNew, v))
+	s.setStatus(fmt.Sprintf(tr("Starting version %s…", "正在启动版本 %s…"), v))
 }
 
 // fetchRelease downloads this platform's file of version v and checks it
@@ -195,7 +195,7 @@ func fetchRelease(ctx context.Context, v string) ([]byte, error) {
 	want, _, _ := strings.Cut(strings.TrimSpace(string(sum)), " ")
 	got := sha256.Sum256(bin)
 	if !strings.EqualFold(want, hex.EncodeToString(got[:])) {
-		return nil, errors.New("the download does not match its checksum")
+		return nil, errors.New(tr("the download does not match its checksum", "下载的文件与校验值不符"))
 	}
 	return bin, nil
 }

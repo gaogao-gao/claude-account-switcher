@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,7 +137,7 @@ func TestSyncSessions(t *testing.T) {
 	session("b", "ob", "two", 200)
 	session("b", "ob", "mine", 50)
 
-	n, err := syncSessions(root, "b", "ob", "")
+	n, err := syncSessions(root, "b", "ob", root+".removed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,15 +155,15 @@ func TestSyncSessions(t *testing.T) {
 			t.Fatalf("deleted chat %s came back", name)
 		}
 	}
-	if e, _ := readSessionIndex(filepath.Join(target, "local_two.json")); e.activity != 300 {
-		t.Fatalf("two not refreshed, activity %d", e.activity)
+	if at, _ := lastActivity(filepath.Join(target, "local_two.json")); at != 300 {
+		t.Fatalf("two not refreshed, activity %d", at)
 	}
-	if n, _ := syncSessions(root, "b", "ob", ""); n != 0 {
+	if n, _ := syncSessions(root, "b", "ob", root+".removed"); n != 0 {
 		t.Fatalf("second sync wrote %d, want 0", n)
 	}
 
 	// A brand new account gets its folder created.
-	if n, _ := syncSessions(root, "c", "oc", ""); n != 3 {
+	if n, _ := syncSessions(root, "c", "oc", root+".removed"); n != 3 {
 		t.Fatalf("new account got %d, want 3", n)
 	}
 }
@@ -200,6 +201,11 @@ func TestAutoTarget(t *testing.T) {
 		t.Fatal("switched again during the cooldown")
 	}
 	s.st.LastSwitch = time.Time{}
+	s.autoPause = now.Add(time.Minute)
+	if got, _ := s.autoTarget(true, idle, now); got != nil {
+		t.Fatal("tried again right after an auto switch failed")
+	}
+	s.autoPause = time.Time{}
 	full.Usage.Session = 50
 	if got, _ := s.autoTarget(true, idle, now); got != nil {
 		t.Fatalf("switched below the threshold to %s", got.UUID)
@@ -259,6 +265,38 @@ func TestSpendWeekly(t *testing.T) {
 	}
 }
 
+func TestParseThreshold(t *testing.T) {
+	for text, want := range map[string]float64{"85": 85, " 85 ": 85, "85%": 85, "85 %": 85, "1": 1, "99": 99} {
+		if got, ok := parseThreshold(text); !ok || got != want {
+			t.Errorf("parseThreshold(%q) = %v, %v, want %v", text, got, ok, want)
+		}
+	}
+	for _, text := range []string{"", "0", "100", "-5", "85.5", "abc", "%"} {
+		if got, ok := parseThreshold(text); ok {
+			t.Errorf("parseThreshold(%q) = %v, want no threshold", text, got)
+		}
+	}
+}
+
+func TestThresholdPageInsertsRequest(t *testing.T) {
+	page, err := fillPage(thresholdPage, thresholdRequest{Threshold: 72, Presets: thresholds, Headroom: autoHeadroom, Lang: "en"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `const data = {"threshold":72,"presets":[90,94,96,98],"headroom":10,"lang":"en"};`; !strings.Contains(page, want) {
+		t.Fatalf("request not inserted in place of the sample data")
+	}
+}
+
+func TestCustomLabel(t *testing.T) {
+	if got, want := customLabel(96), "Custom…"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := customLabel(85), "Custom (85%)…"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestUsageTextShowsWeeklyReset(t *testing.T) {
 	now := time.Date(2026, 10, 6, 12, 0, 0, 0, time.Local)
 	a := Account{Usage: &Usage{Session: 20, Weekly: 40, WeeklyReset: now.Add(2 * 24 * time.Hour)}}
@@ -272,6 +310,66 @@ func TestUsageTextShowsWeeklyReset(t *testing.T) {
 	a.Usage.Weekly, a.Usage.WeeklyReset = 0, now.Add(6*24*time.Hour+time.Hour)
 	if got, want := usageText(a, 96, now), "5h 20% · week 0%, resets Mon 12 Oct 13:00"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestUsageTextShowsSessionReset(t *testing.T) {
+	oldLocal := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = oldLocal })
+	now := time.Date(2026, 10, 25, 19, 10, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		percent float64
+		want    string
+	}{
+		{0, "5h 0%, resets 21:20 · week 0%"},
+		{1, "5h 1%, resets 21:20 · week 0%"},
+		{96, "5h 96%, resets 21:20 · week 0%"},
+		{98, "5h 98% until 21:20 · week 0%"},
+		{100, "5h 100% until 21:20 · week 0%"},
+	} {
+		a := Account{Usage: &Usage{Session: tc.percent, SessionReset: now.Add(2*time.Hour + 10*time.Minute)}}
+		if got := usageText(a, 98, now); got != tc.want {
+			t.Errorf("session %.0f: got %q, want %q", tc.percent, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		reset time.Time
+		want  string
+	}{
+		{"missing", time.Time{}, "5h 100% · week 0%"},
+		{"due", now, "5h 100% · week 0%"},
+		{"expired", now.Add(-time.Minute), "5h 0% · week 0%"},
+	} {
+		a := Account{Usage: &Usage{Session: 100, SessionReset: tc.reset}}
+		if got := usageText(a, 98, now); got != tc.want {
+			t.Errorf("%s reset: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestUsageTextResetDatesAcrossTimeZones(t *testing.T) {
+	// These dates cross both European and US clock changes. Use local calendar
+	// dates rather than adding multiples of 24h, which can change the wall time.
+	oldLocal := time.Local
+	t.Cleanup(func() { time.Local = oldLocal })
+	for _, zone := range []string{"UTC", "Europe/Berlin", "America/New_York", "Asia/Kolkata"} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			time.Local = loc
+			now := time.Date(2026, 10, 25, 0, 0, 0, 0, loc)
+			a := Account{Usage: &Usage{Session: 20, Weekly: 40,
+				SessionReset: time.Date(2026, 10, 26, 0, 0, 0, 0, loc),
+				WeeklyReset:  time.Date(2026, 11, 1, 4, 29, 0, 0, loc)}}
+			want := "5h 20%, resets Mon 00:00 · week 40%, resets Sun 1 Nov 04:29"
+			if got := usageText(a, 98, now); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
 	}
 }
 
@@ -337,9 +435,9 @@ func TestAutoNote(t *testing.T) {
 	}
 }
 
-func TestNewestChat(t *testing.T) {
+func TestLastChatWrite(t *testing.T) {
 	root := t.TempDir()
-	if got := newestChat(root).at; !got.IsZero() {
+	if got := lastChatWrite(root); !got.IsZero() {
 		t.Fatalf("no chats, got %v", got)
 	}
 	old, recent := filepath.Join(root, "a", "oa", "local_one.json"), filepath.Join(root, "b", "ob", "local_two.json")
@@ -350,8 +448,8 @@ func TestNewestChat(t *testing.T) {
 	os.Chtimes(old, at.Add(-time.Hour), at.Add(-time.Hour))
 	os.Chtimes(recent, at, at)
 	os.Chtimes(filepath.Join(root, "b", "ob", "deleted_three"), time.Now(), time.Now())
-	if got := newestChat(root); !got.at.Equal(at) || got.newest != recent || got.n != 2 {
-		t.Fatalf("got %v, want %s at %v of 2", got, recent, at)
+	if got := lastChatWrite(root); !got.Equal(at) {
+		t.Fatalf("got %v, want %v", got, at)
 	}
 }
 
@@ -365,5 +463,80 @@ func TestCookieFilesFollowAppLayout(t *testing.T) {
 	}
 	if got, want := d.cookieFiles()[0], filepath.Join(d.dir, "Network", "Cookies"); got != want {
 		t.Fatalf("with Network/: %q, want %q", got, want)
+	}
+}
+
+// Chromium writes cookie changes to its store in batches, at the latest
+// 30 seconds after a change. A sign-in is only on disk once the store was
+// written after it, or that much time has passed (#58).
+func TestCookiesSaved(t *testing.T) {
+	d := desktop{dir: t.TempDir()}
+	signedIn := time.Now().Truncate(time.Second)
+	cookies := d.cookieFiles()[0]
+
+	if cookiesSaved(d, signedIn, signedIn.Add(5*time.Second)) {
+		t.Fatal("no cookie store yet, but called saved")
+	}
+	write(t, cookies, "before the sign-in")
+	os.Chtimes(cookies, signedIn.Add(-2*time.Second), signedIn.Add(-2*time.Second))
+	if cookiesSaved(d, signedIn, signedIn.Add(5*time.Second)) {
+		t.Fatal("store last written before the sign-in, but called saved")
+	}
+	// The journal alone can be written before the store itself.
+	write(t, d.cookieFiles()[1], "journal")
+	if cookiesSaved(d, signedIn, signedIn.Add(5*time.Second)) {
+		t.Fatal("only the journal is newer, but called saved")
+	}
+	if !cookiesSaved(d, signedIn, signedIn.Add(cookieCommitEvery+cookieSlack)) {
+		t.Fatal("longer than Chromium keeps changes unsaved, still waiting")
+	}
+	os.Chtimes(cookies, signedIn.Add(3*time.Second), signedIn.Add(3*time.Second))
+	if !cookiesSaved(d, signedIn, signedIn.Add(5*time.Second)) {
+		t.Fatal("store written after the sign-in, still waiting")
+	}
+}
+
+func TestNoticeSignIn(t *testing.T) {
+	s := newSwitcher(t.TempDir())
+	t0 := time.Now()
+	s.noticeSignIn("acc-a", t0)
+	s.active = "acc-a"
+	if !s.signedInAt.IsZero() {
+		t.Fatal("the account Claude already had at the first look counted as a new sign-in")
+	}
+	s.noticeSignIn("acc-a", t0.Add(5*time.Second))
+	if !s.signedInAt.IsZero() {
+		t.Fatal("the same account counted as a new sign-in")
+	}
+	s.noticeSignIn("", t0.Add(10*time.Second))
+	s.active = ""
+	if !s.signedInAt.IsZero() {
+		t.Fatal("signing out counted as a sign-in")
+	}
+	s.noticeSignIn("acc-b", t0.Add(15*time.Second))
+	if !s.signedInAt.Equal(t0.Add(15 * time.Second)) {
+		t.Fatalf("sign-in of acc-b at %v, recorded %v", t0.Add(15*time.Second), s.signedInAt)
+	}
+}
+
+// The restart that imports chats after Add account must keep the new sign-in,
+// or the account shows in the menu with nothing to switch back to (#58).
+func TestImportSavesNewSignIn(t *testing.T) {
+	s := newSwitcher(t.TempDir())
+	s.appDir = t.TempDir()
+	d := s.app()
+	write(t, d.configPath(), strings.Replace(sampleConfig, "acc-a", "acc-new", 1))
+	write(t, d.cookieFiles()[0], "cookies-new")
+	s.st.Accounts = []*Account{{UUID: "acc-new", Org: "org"}}
+
+	if err := s.importSignedIn("acc-new"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(s.profileDir("acc-new"), "Cookies")); got != "cookies-new" {
+		t.Fatalf("saved cookies = %q", got)
+	}
+	cache, err := tokenCacheOf(filepath.Join(s.profileDir("acc-new"), "config.json"))
+	if err != nil || cache != "djEwAAAA" {
+		t.Fatalf("saved token cache = %q, %v", cache, err)
 	}
 }

@@ -139,7 +139,7 @@ func TestThirdPartyAvailable(t *testing.T) {
 }
 
 func TestThirdPartyName(t *testing.T) {
-	defer func(old *texts) { tr = old }(tr)
+	defer func(old string) { language = old }(language)
 	provider := `{"inferenceProvider":"gateway"}`
 	for _, c := range []struct {
 		meta, want string
@@ -155,11 +155,11 @@ func TestThirdPartyName(t *testing.T) {
 			t.Errorf("%s: name = %q, want %q", c.meta, got, c.want)
 		}
 	}
-	tr = &english
+	language = "en"
 	if got := thirdPartyLabel("CC Switch"); got != "Third-party (CC Switch)" {
 		t.Errorf("label = %q", got)
 	}
-	tr = &chinese
+	language = "zh-CN"
 	if got := thirdPartyLabel(""); got != "第三方（API）" {
 		t.Errorf("label = %q", got)
 	}

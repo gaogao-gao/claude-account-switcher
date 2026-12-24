@@ -1,14 +1,12 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 func countChats(t *testing.T, dir string) int {
@@ -21,19 +19,29 @@ func countChats(t *testing.T, dir string) int {
 }
 
 // syncTwoWay syncs official/a/o and third/p/q into each other.
-func syncTwoWay(t *testing.T, official, third, trash, state string) {
+func syncTwoWay(t *testing.T, official, third, trash string) {
 	t.Helper()
-	if _, err := syncProfileChats(third, "p", "q", official, "", "a/o", trash, state); err != nil {
+	if _, err := syncChats(third, "p", "q", trash, official); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := syncProfileChats(official, "a", "o", third, "", "p/q", trash, state); err != nil {
+	if _, err := syncChats(official, "a", "o", trash, third); err != nil {
 		t.Fatal(err)
 	}
 }
 
+// chatField is a field of the chat entry at path, as raw JSON.
+func chatField(t *testing.T, path, key string) string {
+	t.Helper()
+	o, err := readObject(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _ := o.get(key)
+	return string(v)
+}
+
 func TestSyncProfileChatsSmallProfileDeletesNothing(t *testing.T) {
 	official, third, trash := t.TempDir(), t.TempDir(), t.TempDir()
-	state := filepath.Join(t.TempDir(), "chat-state-3p.json")
 	for i := range 200 {
 		for _, acct := range []string{"a", "b"} {
 			write(t, filepath.Join(official, acct, "o", fmt.Sprintf("local_%d.json", i)),
@@ -49,7 +57,7 @@ func TestSyncProfileChatsSmallProfileDeletesNothing(t *testing.T) {
 	write(t, filepath.Join(third, "p", "tasks-only", "scheduled-tasks.json"), `{"scheduledTasks":[]}`)
 
 	for range 2 {
-		syncTwoWay(t, official, third, trash, state)
+		syncTwoWay(t, official, third, trash)
 	}
 	if n := countChats(t, filepath.Join(third, "p", "q")); n != 203 {
 		t.Fatalf("third-party profile holds %d chats, want 203", n)
@@ -63,31 +71,30 @@ func TestSyncProfileChatsSmallProfileDeletesNothing(t *testing.T) {
 	if n := countChats(t, filepath.Join(third, "p", "tasks-only")); n != 0 {
 		t.Fatal("chats went into an organization the app keeps no chats in")
 	}
-	if trashed, _ := filepath.Glob(filepath.Join(trash, "*", "*")); len(trashed) != 0 {
+	if trashed, _ := filepath.Glob(filepath.Join(trash, "*", "*", "*")); len(trashed) != 0 {
 		t.Fatalf("%d chats removed, want none", len(trashed))
 	}
-	if n, err := syncProfileChats(third, "p", "q", official, "", "a/o", trash, state); err != nil || n != 0 {
+	if n, err := syncChats(third, "p", "q", trash, official); err != nil || n != 0 {
 		t.Fatalf("idle sync = %d, %v; want nothing written", n, err)
 	}
 }
 
 func TestSyncProfileChatsCarriesChangesAcross(t *testing.T) {
 	official, third, trash := t.TempDir(), t.TempDir(), t.TempDir()
-	state := filepath.Join(t.TempDir(), "chat-state-3p.json")
 	mine := filepath.Join(official, "a", "o", "local_x.json")
 	theirs := filepath.Join(third, "p", "q", "local_x.json")
 	write(t, mine, `{"sessionId":"local_x","cliSessionId":"c1","title":"old","lastActivityAt":100}`)
 	write(t, filepath.Join(official, "a", "o", "local_gone.json"), `{"sessionId":"local_gone","cliSessionId":"g","lastActivityAt":100}`)
 	write(t, filepath.Join(third, "p", "q", "local_y.json"), `{"sessionId":"local_y","cliSessionId":"c2","lastActivityAt":100}`)
-	syncTwoWay(t, official, third, trash, state)
+	syncTwoWay(t, official, third, trash)
 
 	// Worked on and renamed on third-party, another chat deleted there.
-	write(t, theirs, `{"sessionId":"local_x","cliSessionId":"c1","title":"new","lastActivityAt":200}`)
+	write(t, theirs, `{"sessionId":"local_x","cliSessionId":"c1","title":"new","previousTitles":["old"],"lastActivityAt":200}`)
 	if err := os.Remove(filepath.Join(third, "p", "q", "local_gone.json")); err != nil {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(third, "p", "q", "deleted_gone"), "300")
-	syncTwoWay(t, official, third, trash, state)
+	syncTwoWay(t, official, third, trash)
 	if got := chatField(t, mine, "lastActivityAt"); got != "200" {
 		t.Fatalf("account copy lastActivityAt = %s, want the newer 200", got)
 	}
@@ -99,49 +106,82 @@ func TestSyncProfileChatsCarriesChangesAcross(t *testing.T) {
 	}
 
 	// Renamed in the account, with no new activity: the third-party copy follows.
-	write(t, mine, `{"sessionId":"local_x","cliSessionId":"c1","title":"mine","lastActivityAt":200}`)
-	syncTwoWay(t, official, third, trash, state)
+	write(t, mine, `{"sessionId":"local_x","cliSessionId":"c1","title":"mine","previousTitles":["old","new"],"lastActivityAt":200}`)
+	syncTwoWay(t, official, third, trash)
 	if got := chatField(t, theirs, "title"); got != `"mine"` {
 		t.Fatalf("third-party title = %s, want the account's", got)
 	}
 }
 
-func TestSyncProfilesSkipsWhenNothingChanged(t *testing.T) {
-	official, third := desktop{dir: t.TempDir()}, desktop{dir: t.TempDir()}
-	write(t, official.configPath(), `{"lastKnownAccountUuid":"a","oauth:tokenCacheV2":"x"}`)
-	mine := filepath.Join(official.sessionsDir(), "a", "o", "local_x.json")
-	theirs := filepath.Join(third.sessionsDir(), "p", "q", "local_x.json")
-	write(t, mine, `{"sessionId":"local_x","cliSessionId":"c1","title":"old","lastActivityAt":100}`)
-	write(t, filepath.Join(third.sessionsDir(), "p", "q", "local_y.json"), `{"sessionId":"local_y","cliSessionId":"c2","lastActivityAt":100}`)
-	s := &switcher{dir: t.TempDir(), st: State{SyncThirdParty: true, Accounts: []*Account{{UUID: "a", Org: "o"}}}}
-	s.syncProfiles(official, third)
+func TestSyncProfiles(t *testing.T) {
+	app := fakeApp(t)
+	s := app.newSwitcher(t)
+	s.st.Accounts = []*Account{{UUID: "a", Org: "o"}}
+	write(t, s.app().configPath(), `{"lastKnownAccountUuid":"a","oauth:tokenCacheV2":"x"}`)
+	mine := filepath.Join(s.app().sessionsDir(), "a", "o", "local_x.json")
+	theirs := filepath.Join(s.third().sessionsDir(), "p", "q", "local_x.json")
+	write(t, mine, `{"cliSessionId":"c1","title":"old","lastActivityAt":100}`)
+	s.syncProfiles()
+	if _, err := os.Stat(s.third().dir); !os.IsNotExist(err) {
+		t.Fatal("a sync made a third-party profile")
+	}
+	write(t, filepath.Join(filepath.Dir(theirs), "local_y.json"), `{"cliSessionId":"c2","lastActivityAt":100}`)
+	s.syncProfiles()
 	if countChats(t, filepath.Dir(theirs)) != 2 || countChats(t, filepath.Dir(mine)) != 2 {
 		t.Fatal("the profiles did not take each other's chats")
 	}
-	s.syncProfiles(official, third)
-	if s.profilesSeen.third.n != 2 {
-		t.Fatal("a sync that wrote nothing did not note the profiles as in step")
-	}
-
-	// A change the chat lists do not show is not looked for.
-	info, err := os.Stat(theirs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	write(t, theirs, `{"sessionId":"local_x","cliSessionId":"c1","title":"new","lastActivityAt":100}`)
-	if err := os.Chtimes(theirs, info.ModTime(), info.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	s.syncProfiles(official, third)
+	// Changes wait for the next time, or for a switch to ask for one.
+	write(t, theirs, `{"cliSessionId":"c1","title":"new","previousTitles":["old"],"lastActivityAt":100}`)
+	s.syncProfiles()
 	if got := chatField(t, mine, "title"); got != `"old"` {
-		t.Fatalf("synced with no change in the chat lists, title = %s", got)
+		t.Fatalf("synced again right away, title = %s", got)
 	}
-	if err := os.Chtimes(theirs, time.Now(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	s.syncProfiles(official, third)
+	s.profilesSoon()
+	s.syncProfiles()
 	if got := chatField(t, mine, "title"); got != `"new"` {
 		t.Fatalf("title = %s after a change, want the new one", got)
+	}
+	s.setSyncThirdParty(false)
+	write(t, mine, `{"cliSessionId":"c1","title":"off","previousTitles":["old","new"],"lastActivityAt":100}`)
+	s.profilesSoon()
+	s.syncProfiles()
+	if got := chatField(t, theirs, "title"); got != `"new"` {
+		t.Fatalf("synced while turned off, title = %s", got)
+	}
+}
+
+// Switching to third-party and back moves the chats and the mode.
+func TestSwitchToThirdPartyAndBack(t *testing.T) {
+	setPolicy(t, true, "gateway")
+	app := fakeApp(t)
+	app.running = true
+	s := app.newSwitcher(t)
+	s.st.Accounts = []*Account{{UUID: "a", Org: "o", Name: "A"}}
+	write(t, s.app().configPath(), `{"lastKnownAccountUuid":"a","oauth:tokenCacheV2":"x"}`)
+	mine := filepath.Join(s.app().sessionsDir(), "a", "o")
+	theirs := filepath.Join(s.third().sessionsDir(), "p", "q")
+	write(t, filepath.Join(mine, "local_x.json"), `{"cliSessionId":"c1","lastActivityAt":100}`)
+	write(t, filepath.Join(theirs, "local_y.json"), `{"cliSessionId":"c2","lastActivityAt":100}`)
+	if err := s.switchToThirdParty(); err != nil {
+		t.Fatal(err)
+	}
+	if on, item := s.onThirdParty(); !on || item == "" {
+		t.Fatalf("on third-party = %v, %q", on, item)
+	}
+	if countChats(t, theirs) != 2 {
+		t.Fatal("the account's chat did not reach third-party")
+	}
+	if err := s.switchTo("a", byHand); err != nil {
+		t.Fatal(err)
+	}
+	if on, _ := s.onThirdParty(); on {
+		t.Fatal("still on third-party")
+	}
+	if quits, launches := app.count(); quits != 2 || launches != 2 {
+		t.Fatalf("%d quits, %d starts, want 2 each", quits, launches)
+	}
+	if _, err := os.Stat(s.switchMarker()); !os.IsNotExist(err) {
+		t.Fatal("a finished switch left its marker")
 	}
 }
 
@@ -177,7 +217,6 @@ func TestProfileInUse(t *testing.T) {
 func TestSyncProfileChatsKeepsScratchChatsHome(t *testing.T) {
 	officialDir, thirdDir, trash := t.TempDir(), t.TempDir(), t.TempDir()
 	official, third := filepath.Join(officialDir, "claude-code-sessions"), filepath.Join(thirdDir, "claude-code-sessions")
-	state := filepath.Join(t.TempDir(), "chat-state-3p.json")
 	entry := func(id, cwd string) string {
 		return fmt.Sprintf(`{"sessionId":"local_%s","cliSessionId":"c%s","cwd":%q,"lastActivityAt":100}`, id, id, cwd)
 	}
@@ -197,20 +236,12 @@ func TestSyncProfileChatsKeepsScratchChatsHome(t *testing.T) {
 	// A scratch folder elsewhere, or a name that only starts the same, is no scratch chat.
 	write(t, filepath.Join(official, "a", "o", "local_ox.json"), entry("ox", filepath.Join(officialDir, "scratch-workspaces-old", "x")))
 
-	sync := func() {
-		t.Helper()
-		if _, err := syncProfileChats(third, "p", "q", official, officialDir, "a/o", trash, state); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := syncProfileChats(official, "a", "o", third, thirdDir, "p/q", trash, state); err != nil {
-			t.Fatal(err)
-		}
-	}
+	sync := func() { t.Helper(); syncTwoWay(t, official, third, trash) }
 	sync()
 	if _, err := os.Stat(copied); !os.IsNotExist(err) {
 		t.Fatal("the copy of an official scratch chat stayed on third-party")
 	}
-	if trashed, _ := filepath.Glob(filepath.Join(trash, "*", "*")); len(trashed) != 1 {
+	if trashed, _ := filepath.Glob(filepath.Join(trash, "*", "*", "*")); len(trashed) != 1 {
 		t.Fatalf("%d chats in trash, want the one copy", len(trashed))
 	}
 	for _, name := range []string{"local_op.json", "local_tp.json", "local_ox.json"} {
@@ -238,7 +269,7 @@ func TestSyncProfileChatsKeepsScratchChatsHome(t *testing.T) {
 	if n := countChats(t, filepath.Join(third, "p", "q")); n != 4 {
 		t.Fatalf("third-party profile holds %d chats, want 4", n)
 	}
-	if trashed, _ := filepath.Glob(filepath.Join(trash, "*", "*")); len(trashed) != 1 {
+	if trashed, _ := filepath.Glob(filepath.Join(trash, "*", "*", "*")); len(trashed) != 1 {
 		t.Fatalf("%d chats in trash after more rounds, want 1", len(trashed))
 	}
 }
@@ -264,31 +295,5 @@ func TestScratchOf(t *testing.T) {
 		if got := scratchOf(cwd, official, third); got != want {
 			t.Errorf("scratchOf(%q) = %q, want %q", cwd, got, want)
 		}
-	}
-}
-
-func TestSyncProfileChatsIgnoresChangedScratchCopy(t *testing.T) {
-	officialDir, thirdDir, trash := t.TempDir(), t.TempDir(), t.TempDir()
-	official, third := filepath.Join(officialDir, "claude-code-sessions"), filepath.Join(thirdDir, "claude-code-sessions")
-	state := filepath.Join(t.TempDir(), "chat-state-3p.json")
-	cwd := filepath.Join(officialDir, "scratch-workspaces", "a", "o", "scratch-2026-01-01-aaaaaa")
-	entry := func(archived bool) string {
-		return fmt.Sprintf(`{"sessionId":"local_os","cliSessionId":"cos","cwd":%q,"lastActivityAt":100,"isArchived":%v}`, cwd, archived)
-	}
-	orig, copied := filepath.Join(official, "a", "o", "local_os.json"), filepath.Join(third, "p", "q", "local_os.json")
-	// The copy an earlier sync left on third-party, recorded alike on both sides.
-	write(t, orig, entry(false))
-	write(t, copied, entry(false))
-	if _, err := syncProfileChats(official, "a", "o", third, thirdDir, "p/q", trash, state); err != nil {
-		t.Fatal(err)
-	}
-	// Archived on third-party before a sync there could take it away.
-	write(t, copied, entry(true))
-	if _, err := syncProfileChats(official, "a", "o", third, thirdDir, "p/q", trash, state); err != nil {
-		t.Fatal(err)
-	}
-	var got struct{ IsArchived bool }
-	if err := json.Unmarshal([]byte(read(t, orig)), &got); err != nil || got.IsArchived {
-		t.Fatalf("archiving the third-party copy archived the official scratch chat (%v)", err)
 	}
 }

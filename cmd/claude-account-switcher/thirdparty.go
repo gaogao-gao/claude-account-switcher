@@ -25,11 +25,12 @@ const thirdPartyFallback = "API"
 // onThirdParty reports whether the app runs on its third-party profile or,
 // while it is not running, will start on it. item is the menu entry of the
 // provider, "" while there is none to show.
-func onThirdParty() (on bool, item string) {
-	cfg, name := appliedConfig(configLibrary())
+func (s *switcher) onThirdParty() (on bool, item string) {
+	third := s.third()
+	cfg, name := appliedConfig(third.configLibrary())
 	available := thirdPartyAvailable(cfg)
-	on = liveThirdParty(profileInUse(claudeDesktop().dir), profileInUse(thirdPartyApp().dir),
-		deploymentIsThirdParty(thirdPartyConfigPath()), available)
+	on = liveThirdParty(profileInUse(s.app().dir), profileInUse(third.dir),
+		deploymentIsThirdParty(third.appConfigPath()), available)
 	if on || available {
 		item = thirdPartyLabel(name)
 	}
@@ -84,9 +85,7 @@ func setDeploymentMode(path, mode string) error {
 var claudePolicy = readClaudePolicy
 
 // configLibrary is where the app keeps its local provider configs.
-func configLibrary() string {
-	return filepath.Join(filepath.Dir(thirdPartyConfigPath()), "configLibrary")
-}
+func (d desktop) configLibrary() string { return filepath.Join(d.dir, "configLibrary") }
 
 // thirdPartyAvailable reports whether the app has a third-party provider to
 // start on: the policy's if a policy is set, else that of applied, the
@@ -109,7 +108,7 @@ func thirdPartyName(name string) string {
 
 // thirdPartyLabel is the menu entry of the provider config named name.
 func thirdPartyLabel(name string) string {
-	return fmt.Sprintf(tr.ThirdPartyItem, thirdPartyName(name))
+	return fmt.Sprintf(tr("Third-party (%s)", "第三方（%s）"), thirdPartyName(name))
 }
 
 // appliedConfig reads the config that _meta.json in library names as
@@ -140,41 +139,38 @@ func appliedConfig(library string) (cfg *object, name string) {
 }
 
 // switchToThirdParty restarts the app on its third-party provider. Closed,
-// the chats of both profiles go into each other first.
+// the accounts' chats go into its profile first.
 func (s *switcher) switchToThirdParty() error {
-	_, name := appliedConfig(configLibrary())
+	third := s.third()
+	_, name := appliedConfig(third.configLibrary())
 	name = thirdPartyName(name)
-	s.setStatus(fmt.Sprintf(tr.SwitchingThird, name))
-	return s.restart(func(active string) error {
-		s.mu.Lock()
-		a := s.account(active)
-		s.mu.Unlock()
-		official, third := s.app(), thirdPartyApp()
-		if _, err := s.syncBoth(official, third, a, newestChat(third.sessionsDir()).newest); err != nil {
-			log.Printf("switch to third-party: chats only partly synced: %v", err)
-		}
-		if err := setDeploymentMode(thirdPartyConfigPath(), "3p"); err != nil {
-			return fmt.Errorf("set third-party: %w", err)
+	s.setStatus(fmt.Sprintf(tr("Switching to third-party (%s)…", "正在切换到第三方（%s）…"), name))
+	err := s.restart(func(string) error {
+		s.syncIntoThirdParty()
+		if err := setDeploymentMode(third.appConfigPath(), "3p"); err != nil {
+			return fmt.Errorf(tr("set third-party: %w", "设置第三方：%w"), err)
 		}
 		log.Printf("switched to third-party (%s)", name)
 		return nil
 	})
+	s.profilesSoon()
+	return err
 }
 
 // official runs change and then, if the app is set to its third-party
 // profile, sets it back to the official one, so the closed app starts on the
 // accounts. If change fails, the mode stays.
-func official(change func(active string) error) func(active string) error {
+func (s *switcher) official(change func(active string) error) func(active string) error {
 	return func(active string) error {
 		if err := change(active); err != nil {
 			return err
 		}
-		path := thirdPartyConfigPath()
+		path := s.third().appConfigPath()
 		if !deploymentIsThirdParty(path) {
 			return nil
 		}
 		if err := setDeploymentMode(path, "1p"); err != nil {
-			return fmt.Errorf("set official mode: %w", err)
+			return fmt.Errorf(tr("set official mode: %w", "设置官方模式：%w"), err)
 		}
 		log.Print("set Claude back to official mode")
 		return nil

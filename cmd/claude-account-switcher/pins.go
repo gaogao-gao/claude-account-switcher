@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"path/filepath"
 	"strings"
 )
 
@@ -34,7 +33,7 @@ func childObject(o *object, key, name string) (*object, error) {
 	if !ok || compactJSON(raw) == "" {
 		return &object{vals: map[string]json.RawMessage{}}, nil
 	}
-	return parseObject(raw, name+": "+key)
+	return parseObject(name+": "+key, raw)
 }
 
 // readPins reads the pinned chats of the app config at path. A missing file
@@ -82,8 +81,16 @@ func (p *pinList) write(path string, ids []string) error {
 		v, _ = json.Marshal(string(v))
 	}
 	p.ep.set(pinsKey, v)
-	p.prefs.set("epitaxyPrefs", p.ep.raw())
-	p.cfg.set("preferences", p.prefs.raw())
+	ep, err := p.ep.encode("")
+	if err != nil {
+		return err
+	}
+	p.prefs.set("epitaxyPrefs", ep)
+	prefs, err := p.prefs.encode("")
+	if err != nil {
+		return err
+	}
+	p.cfg.set("preferences", prefs)
 	return p.cfg.write(path)
 }
 
@@ -91,9 +98,8 @@ func (p *pinList) write(path string, ids []string) error {
 // scratch chats of profile dir.
 func scratchChats(root, dir string) map[string]bool {
 	ids := map[string]bool{}
-	paths, _ := filepath.Glob(filepath.Join(root, "*", "*", "local_*.json"))
-	for _, path := range paths {
-		if e, err := readSessionIndex(path); err == nil && scratchOf(e.cwd, dir) != "" {
+	for _, e := range chatEntries(root) {
+		if scratchOf(e.cwd, dir) != "" {
 			ids[strings.TrimSuffix(e.name, ".json")] = true
 		}
 	}

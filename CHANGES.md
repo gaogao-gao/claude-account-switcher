@@ -1,11 +1,43 @@
 # Changes / 改动
 
 This is a modified version of [Claude Account Switcher](https://github.com/SnlperStripes/claude-account-switcher)
-v0.3.6 by SnlperStripes, modified by gaogao-gao. It is not the official build and is not affiliated
+v0.7.3 by SnlperStripes, modified by gaogao-gao. It is not the official build and is not affiliated
 with Anthropic or the upstream author. Apache License 2.0, see `LICENSE` and `NOTICE`.
 
 本项目是 SnlperStripes 的 [Claude Account Switcher](https://github.com/SnlperStripes/claude-account-switcher)
-v0.3.6 的修改版，由 gaogao-gao 修改。它不是官方版本，与 Anthropic 及上游作者无关。采用 Apache License 2.0，参见 `LICENSE` 和 `NOTICE`。
+v0.7.3 的修改版，由 gaogao-gao 修改。它不是官方版本，与 Anthropic 及上游作者无关。采用 Apache License 2.0，参见 `LICENSE` 和 `NOTICE`。
+
+## 0.7.3-ext.1
+
+Now based on upstream v0.7.3 instead of v0.3.6. / 基础版本从上游 v0.3.6 升到 v0.7.3。
+
+- **Much faster sync.** A chat entry is only read again when its file changed, and one pass covers
+  the accounts and third-party. With 570 chats in four accounts, bringing one account up to date
+  went from about 7 seconds to under 0.3, so Claude stays closed for less time. The background
+  sync with third-party runs every 10 minutes instead of every minute.
+- **同步快得多。** 只有文件变了才重新读取对话条目，并且一次就处理完各账号和第三方。四个账号、每个 570 个对话时，更新一个账号从约 7 秒降到 0.3 秒以内，切换时 Claude 关闭的时间更短。与第三方的后台同步从每分钟一次改为每 10 分钟一次。
+- Fixed: an account added later could lose its per-folder permission modes on its first switch.
+  They now join the ones the other accounts agreed on.
+- 修复：后来添加的账号，第一次切换时按文件夹的权限模式可能被清空。现在会与其他账号的设置合并。
+- From upstream: a switch keeps the settings Claude saved last as it quit, stops at a sign-in entry
+  it does not know instead of mixing two accounts, says so when Claude does not start again, and
+  pauses Auto-switch for 10 minutes after a failed try. The computer stays awake during a switch.
+- 来自上游：切换时保留 Claude 退出前最后保存的设置；遇到不认识的登录条目就停止，避免混用两个账号；Claude 没有重新启动时会提示；自动切换失败后暂停 10 分钟；切换期间电脑不会睡眠。
+- From upstream: each account keeps its own connectors and Remote Control sessions on a synced
+  chat, and a scheduled task runs once instead of once per account.
+- 来自上游：同步对话时，各账号保留自己的连接器和 Remote Control 会话；定时任务只运行一次，不再每个账号各跑一次。
+- From upstream, in the menu: notifications, a custom Auto-switch threshold, one model's weekly
+  limit, and two settings that are off by default: switching Claude Code in the terminal along, and
+  naming Remote Control sessions like their chats.
+- 来自上游的菜单项：通知、自定义自动切换阈值、单个模型的周额度，以及两个默认关闭的设置：终端中的 Claude Code 一起切换、Remote Control 会话使用对话的标题。
+- Archive state and titles now follow the time of the change that Claude records. Deleted chats go to
+  `removed-chats/`; an existing `deleted-chats/` is no longer used.
+- 归档状态和标题改为按 Claude 记录的修改先后同步。被删除的对话移入 `removed-chats/`，原有的 `deleted-chats/` 不再使用。
+- On macOS Claude is asked to quit as from its menu and is never forced, which needs the Automation
+  permission once.
+- macOS 上改为像点菜单一样请 Claude 退出，不再强制结束，因此需要授予一次“自动化”权限。
+- The log keeps one older file, `switcher.log.old`, and is no longer filled by the sync.
+- 日志会保留一份旧文件 `switcher.log.old`，也不再被同步记录刷满。
 
 ## 0.3.6-ext.3
 

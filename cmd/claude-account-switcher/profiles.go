@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -122,17 +123,23 @@ func clearSignIn(d desktop) error {
 	return cfg.write(d.configPath())
 }
 
-// Backups and deleted chats stay for keepBackupsFor, and the newest
+// Backups stay for keepBackupsFor, and the newest
 // keepBackups of them stay whatever their age.
 const (
 	keepBackups    = 3
 	keepBackupsFor = 7 * 24 * time.Hour
 )
 
-// backup copies config.json and the cookie store before a switch touches them.
+// snapshotFiles are the files backup saves and restoreBackup puts back.
+func snapshotFiles(d desktop) []string {
+	return append([]string{d.configPath(), d.journalPath()}, d.cookieFiles()...)
+}
+
+// backup copies config.json, its journal and the cookie store before a
+// switch touches them.
 func backup(d desktop, root string) (string, error) {
 	dir := stampDir(root)
-	files := append([]string{d.configPath()}, d.cookieFiles()...)
+	files := snapshotFiles(d)
 	for _, f := range files {
 		if err := copyFile(f, filepath.Join(dir, filepath.Base(f))); err != nil {
 			return "", err
@@ -142,13 +149,17 @@ func backup(d desktop, root string) (string, error) {
 	return dir, nil
 }
 
-// restoreBackup undoes a switch that failed halfway.
+// restoreBackup undoes a switch that failed halfway. It tries every file,
+// also after one failed, so as much as possible is back as it was.
 func restoreBackup(d desktop, dir string) error {
-	files := append([]string{d.configPath()}, d.cookieFiles()...)
-	for _, f := range files {
+	var failed []string
+	for _, f := range snapshotFiles(d) {
 		if err := copyFile(filepath.Join(dir, filepath.Base(f)), f); err != nil {
-			return err
+			failed = append(failed, err.Error())
 		}
+	}
+	if len(failed) > 0 {
+		return errors.New(strings.Join(failed, "; "))
 	}
 	return nil
 }
@@ -211,15 +222,9 @@ func pruneDirs(root string, keep int, keepFor time.Duration) {
 	}
 }
 
-// dirTime reads the time a folder from stampDir, or a day folder of deleted
-// chats, was made from its name.
+// dirTime reads the time a folder from stampDir was made from its name.
 func dirTime(name string) (time.Time, bool) {
-	for _, layout := range []string{"20060102-150405", "20060102"} {
-		if len(name) >= len(layout) {
-			if at, err := time.ParseInLocation(layout, name[:len(layout)], time.Local); err == nil {
-				return at, true
-			}
-		}
-	}
-	return time.Time{}, false
+	const layout = "20060102-150405"
+	at, err := time.ParseInLocation(layout, name[:min(len(layout), len(name))], time.Local)
+	return at, err == nil
 }
