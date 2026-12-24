@@ -35,14 +35,19 @@ type lsSetting struct {
 	path      []string
 	// first merges the copies the first time the switcher sees them.
 	first func(vals map[string]string, prefer, target string) string
+	// empty is what the app expects at path when there is nothing: it reads
+	// the value without a default, so a wrapper that lacks it breaks every
+	// chat page. "" where the setting sits inside a map, which just loses
+	// the entry.
+	empty string
 }
 
 var lsSettings = []lsSetting{
-	{"codeSidebar", "dframe-store", []string{"state", "codeSidebarByScope", "{scope}"}, firstOf},
-	{"customGroups", "dframe-store", []string{"state", "customGroupsByScope", "{scope}"}, firstOf},
-	{"codeSections", "LSS-persisted.dframe-code-sections", []string{"value", "{scope}"}, firstOf},
-	{"folderPermissionMode", "LSS-persisted.epitaxy-folder-permission-mode-v2.{account}", []string{"value"}, unionObjects},
-	{"permissionModeAcks", "LSS-persisted.epitaxy-perm-mode-acks-v2.{account}", []string{"value"}, unionLists},
+	{"codeSidebar", "dframe-store", []string{"state", "codeSidebarByScope", "{scope}"}, firstOf, ""},
+	{"customGroups", "dframe-store", []string{"state", "customGroupsByScope", "{scope}"}, firstOf, ""},
+	{"codeSections", "LSS-persisted.dframe-code-sections", []string{"value", "{scope}"}, firstOf, ""},
+	{"folderPermissionMode", "LSS-persisted.epitaxy-folder-permission-mode-v2.{account}", []string{"value"}, unionObjects, "{}"},
+	{"permissionModeAcks", "LSS-persisted.epitaxy-perm-mode-acks-v2.{account}", []string{"value"}, unionLists, "[]"},
 }
 
 func (s lsSetting) keyFor(scope string) string {
@@ -93,11 +98,20 @@ func syncLocalStorage(dir string, scopes []string, target, prefer, statePath, ba
 		vals := map[string]string{}
 		for _, scope := range scopes {
 			if d := doc(s.keyFor(scope)); d.exists || scope == target {
-				vals[scope] = d.get(s.pathFor(scope))
+				// Nothing is nothing, however the app wrote it.
+				if v := d.get(s.pathFor(scope)); v != s.empty {
+					vals[scope] = v
+				} else {
+					vals[scope] = ""
+				}
 			}
 		}
 		truth := w.resolve(s.name, vals, []string{prefer}, func() string { return s.first(vals, prefer, target) })
-		if vals[target] != truth {
+		// A wrapper that has no value at all, as an earlier build left it, is
+		// mended even when everyone agrees there is nothing.
+		td := doc(s.keyFor(target))
+		broken := s.empty != "" && td.exists && td.get(s.pathFor(target)) == ""
+		if vals[target] != truth || broken {
 			changes = append(changes, change{s, truth})
 		}
 	}
@@ -109,7 +123,14 @@ func syncLocalStorage(dir string, scopes []string, target, prefer, statePath, ba
 	written := map[string]bool{}
 	for _, c := range changes {
 		d := docs[c.setting.keyFor(target)]
-		if !d.set(c.setting.pathFor(target), c.value) {
+		value := c.value
+		if value == "" {
+			if !d.exists && c.setting.empty != "" {
+				continue // nothing to say, and no wrapper to say it in
+			}
+			value = c.setting.empty
+		}
+		if !d.set(c.setting.pathFor(target), value) {
 			log.Printf("local storage: no %s to put %s in", d.key, c.setting.name)
 			continue
 		}

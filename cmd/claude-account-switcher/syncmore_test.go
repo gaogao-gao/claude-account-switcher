@@ -417,3 +417,73 @@ func TestSyncLocalStorageWaitsForLock(t *testing.T) {
 		t.Fatal("wrote while the database was in use")
 	}
 }
+
+// A deletion that spread to an account must leave the value the app reads,
+// not a wrapper without one: the app calls .some on the acks and indexes the
+// modes, and a missing value breaks every chat page of that account.
+func TestSyncLocalStorageDeletionLeavesAnEmptyValue(t *testing.T) {
+	dir, tmp := t.TempDir(), t.TempDir()
+	state, backups := filepath.Join(tmp, "ls.json"), filepath.Join(tmp, "backups")
+	modes := "LSS-persisted.epitaxy-folder-permission-mode-v2."
+	acks := "LSS-persisted.epitaxy-perm-mode-acks-v2."
+	putLS(t, dir, map[string]string{
+		modes + "b": `{"value":{"D:/x":"bypassPermissions"},"tabId":"","timestamp":1}`,
+		acks + "b":  `{"value":["D:/x:bypassPermissions"],"tabId":"","timestamp":1}`,
+	})
+	// Everyone agreed on nothing, and b's copies are what the switcher saw
+	// last time: the merge reads that as a deletion that b has yet to follow.
+	db, err := openLSDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := readThreeWay(state)
+	for _, s := range lsSettings[3:] {
+		w.Agreed[s.name] = ""
+		w.saw("b/o", s.name, readLSDoc(db, s.keyFor("b/o")).get(s.pathFor("b/o")))
+		w.saw("a/o", s.name, "")
+	}
+	if err := w.write(state); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := syncLocalStorage(dir, []string{"b/o", "a/o"}, "b/o", "a/o", state, backups); err != nil || n != 2 {
+		t.Fatalf("sync = %d, %v; want both settings written", n, err)
+	}
+	checkLSValues(t, dir, modes+"b", acks+"b")
+}
+
+// An account that an earlier build left a wrapper without a value in is
+// mended on its next sync.
+func TestSyncLocalStorageMendsAWrapperWithoutValue(t *testing.T) {
+	dir, tmp := t.TempDir(), t.TempDir()
+	modes := "LSS-persisted.epitaxy-folder-permission-mode-v2."
+	acks := "LSS-persisted.epitaxy-perm-mode-acks-v2."
+	putLS(t, dir, map[string]string{
+		modes + "b": `{"tabId":"","timestamp":1}`,
+		acks + "b":  `{"tabId":"","timestamp":1}`,
+	})
+	n, err := syncLocalStorage(dir, []string{"b/o", "a/o"}, "b/o", "a/o", filepath.Join(tmp, "ls.json"), filepath.Join(tmp, "backups"))
+	if err != nil || n != 2 {
+		t.Fatalf("sync = %d, %v; want both wrappers mended", n, err)
+	}
+	checkLSValues(t, dir, modes+"b", acks+"b")
+	if n, _ := syncLocalStorage(dir, []string{"b/o", "a/o"}, "b/o", "a/o", filepath.Join(tmp, "ls.json"), filepath.Join(tmp, "backups")); n != 0 {
+		t.Fatalf("a mended wrapper was written again: %d", n)
+	}
+}
+
+// checkLSValues wants an object at modes and a list at acks, both with a value.
+func checkLSValues(t *testing.T, dir, modes, acks string) {
+	t.Helper()
+	var m struct {
+		Value map[string]any `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(getLS(t, dir, modes)), &m); err != nil || m.Value == nil {
+		t.Fatalf("%s = %q, want a wrapper with an object value (%v)", modes, getLS(t, dir, modes), err)
+	}
+	var a struct {
+		Value []any `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(getLS(t, dir, acks)), &a); err != nil || a.Value == nil {
+		t.Fatalf("%s = %q, want a wrapper with a list value (%v)", acks, getLS(t, dir, acks), err)
+	}
+}

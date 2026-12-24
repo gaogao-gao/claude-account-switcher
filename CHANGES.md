@@ -7,6 +7,14 @@ with Anthropic or the upstream author. Apache License 2.0, see `LICENSE` and `NO
 本项目是 SnlperStripes 的 [Claude Account Switcher](https://github.com/SnlperStripes/claude-account-switcher)
 v0.3.6 的修改版，由 gaogao-gao 修改。它不是官方版本，与 Anthropic 及上游作者无关。采用 Apache License 2.0，参见 `LICENSE` 和 `NOTICE`。
 
+## 0.3.6-ext.3
+
+- Fixed: after a switch, every chat page of an account could fail with "Couldn't load this
+  session". A folder permission mode or permission acknowledgement that the sync cleared was removed
+  from Claude's Local Storage together with its `value`, leaving a wrapper the app cannot read. The
+  sync now writes an empty object or list instead, and mends a wrapper an earlier build left.
+- 修复：切换后，某个账号的所有对话页可能显示“无法加载此会话”。同步清除某个文件夹权限模式或权限确认时，把 `value` 一并从 Claude 的 Local Storage 中删掉，留下应用读不了的空壳。现在改为写入空对象或空列表，并会修复早期版本留下的空壳。
+
 ## 0.3.6-ext.2
 
 - **Settings ▸ Check for updates** shows the running version. A click asks this repository's GitHub
